@@ -1,0 +1,82 @@
+// n8n Code node  |  Mode: Run Once for All Items  |  Language: JavaScript
+// Put this AFTER the "amount by status" node.
+// It merges all the rows coming in (one item per status) into ONE item that holds a
+// well-formatted table, ready to use in an Email / Gmail / Slack node.
+//
+// Output (single item):
+//   html      -> styled HTML table   (use in Gmail node: Message = {{ $json.html }}, Email Type = HTML)
+//   markdown  -> markdown table      (use in Slack / chat messages)
+//   text      -> aligned plain-text table (use in plain-text emails or logs)
+//   rows      -> the same data as an array, plus a total row
+
+// ---- settings --------------------------------------------------------------
+const TITLE = 'Purchase Amount by Order Status';
+const CURRENCY = '$';                 // symbol shown before amounts ('' for none, '₹' for rupees)
+const LOCALE = 'en-US';               // number grouping: 'en-US' = 1,234.50   |   'en-IN' = 12,34,567.50
+
+// ---- read the incoming rows -------------------------------------------------
+const rows = $input.all().map((i) => ({
+  status: String(i.json.status ?? 'Unknown'),
+  orders: Number(i.json.total_orders ?? 0),
+  amount: Number(i.json.total_purchase_amount ?? 0),
+}));
+
+const totalOrders = rows.reduce((s, r) => s + r.orders, 0);
+const totalAmount = rows.reduce((s, r) => s + r.amount, 0);
+
+// ---- helpers ----------------------------------------------------------------
+const money = (n) => CURRENCY + n.toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const whole = (n) => n.toLocaleString(LOCALE);
+const pct = (n) => (totalAmount ? ((n / totalAmount) * 100).toFixed(1) + '%' : '0.0%');
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// One table definition used by all three formats: header + body rows + total row
+const header = ['Status', 'Orders', 'Purchase Amount', '% of Amount'];
+const body = rows.map((r) => [r.status, whole(r.orders), money(r.amount), pct(r.amount)]);
+const total = ['Total', whole(totalOrders), money(totalAmount), totalAmount ? '100.0%' : '0.0%'];
+
+// ---- 1) HTML table -----------------------------------------------------------
+const th = 'padding:8px 14px;background:#1f2937;color:#ffffff;text-align:';
+const td = 'padding:7px 14px;border-bottom:1px solid #e5e7eb;text-align:';
+const align = (i) => (i === 0 ? 'left' : 'right');
+const html =
+  `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827">` +
+  `<h3 style="margin:0 0 10px">${esc(TITLE)}</h3>` +
+  `<table style="border-collapse:collapse;min-width:420px">` +
+  `<thead><tr>${header.map((h, i) => `<th style="${th}${align(i)}">${esc(h)}</th>`).join('')}</tr></thead>` +
+  `<tbody>${body.map((r, n) =>
+      `<tr style="background:${n % 2 ? '#f9fafb' : '#ffffff'}">${r.map((c, i) => `<td style="${td}${align(i)}">${esc(c)}</td>`).join('')}</tr>`
+    ).join('')}` +
+  `<tr style="background:#e5e7eb;font-weight:bold">${total.map((c, i) => `<td style="padding:8px 14px;text-align:${align(i)}">${esc(c)}</td>`).join('')}</tr>` +
+  `</tbody></table></div>`;
+
+// ---- 2) Markdown table -------------------------------------------------------
+const mdRow = (r) => `| ${r.join(' | ')} |`;
+const markdown = [
+  `**${TITLE}**`, '',
+  mdRow(header),
+  '| :--- | ---: | ---: | ---: |',
+  ...body.map(mdRow),
+  mdRow(total.map((c) => `**${c}**`)),
+].join('\n');
+
+// ---- 3) Aligned plain-text table ----------------------------------------------
+const all = [header, ...body, total];
+const widths = header.map((_, c) => Math.max(...all.map((r) => r[c].length)));
+const line = (r) => r.map((c, i) => (i === 0 ? c.padEnd(widths[i]) : c.padStart(widths[i]))).join('  ');
+const rule = widths.map((w) => '-'.repeat(w)).join('  ');
+const text = [TITLE, '', line(header), rule, ...body.map(line), rule, line(total)].join('\n');
+
+// ---- single output item ---------------------------------------------------------
+return [{
+  json: {
+    title: TITLE,
+    html,
+    markdown,
+    text,
+    rows: [
+      ...rows.map((r) => ({ status: r.status, orders: r.orders, purchase_amount: Math.round(r.amount * 100) / 100 })),
+      { status: 'Total', orders: totalOrders, purchase_amount: Math.round(totalAmount * 100) / 100 },
+    ],
+  },
+}];
